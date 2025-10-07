@@ -1,0 +1,31 @@
+selected_features = ["scoring_id",
+                     "party_key",
+                     "alert_id",
+                     "alert_description",
+                     "predictions",
+                     "prediction_probability",
+                     "confident_level",
+                     "alert_date",
+                     "model_name", 
+                     "model_version", 
+                     "scoring_timestamp",
+                     "scored_by"]
+
+explanation_columns = ["explanation_id",
+                       "party_key",
+                       "alert_id",
+                       "feature_name",
+                       "feature_value",
+                       "contribution_score",
+                       "explanation_method",
+                       "alert_date",
+                       "model_name",
+                       "model_version",
+                       "scoring_timestamp"]
+
+categorical_columns = ["customer_categorization",
+                       "alert_risk_category",
+                       "classification_type",
+                       "account_value",
+                       "account_type_category",
+                       "loan_desc"]

@@ -1,0 +1,646 @@
+# ==============================================================================
+# FOLDER: config/
+# FILE: config.yaml
+# ==============================================================================
+
+"""
+artifacts_root: .
+
+# Data source and connection settings
+data_source:
+  denodo_driver_path: "C:/Program Files/Denodo/Denodo Platform/lib-external/denodo-vdp-jdbcdriver.jar" # Example path, change as needed
+  queries_path: "queries/aml_queries.txt" 
+
+# Data Lake Storage settings
+adls:
+  account_name: "nsnpredw01"
+  file_system_name: "nsnprddi01-blob"
+  directory_name: "nedson"
+
+# Feature engineering and preprocessing settings
+preprocessing:
+  threshold: 0.9 # Threshold for data cleaning
+  target_column: null # No target column in inference
+  
+# Model inference settings
+prediction:
+  threshold: 0.80
+  confidence_levels:
+    not_confident_upper: 0.80
+    moderately_confident_upper: 0.90
+  
+# Column definitions
+columns:
+  metadata: ['party_key', 'alert_id', 'p49', 'alert_date']
+  metadata_rename_map:
+    p49: 'alert_description'
+  
+  categorical:
+    - "customer_categorization"
+    - "alert_risk_category"
+    - "classification_type"
+    - "account_value"
+    - "account_type_category"
+    - "loan_desc"
+
+  # Final output schemas for prediction and explanation files
+  prediction_output:
+    - "scoring_id"
+    - "party_key"
+    - "alert_id"
+    - "alert_description"
+    - "predictions"
+    - "prediction_probability"
+    - "confident_level"
+    - "alert_date"
+    - "model_name"
+    - "model_version"
+    - "scoring_timestamp"
+    - "scored_by"
+
+  explanation_output:
+    - "explanation_id"
+    - "party_key"
+    - "alert_id"
+    - "feature_name"
+    - "feature_value"
+    - "contribution_score"
+    - "explanation_method"
+    - "alert_date"
+    - "model_name"
+    - "model_version"
+    - "scoring_timestamp"
+
+# Model and artifact details
+artifacts:
+  model_path: "models/xgb_model.pkl"
+  ohe_path: "models/ohe_obj.p" # Renamed from ohe_obj.p for clarity
+  cols_to_drop_path: "models/columns_to_drop.pkl"
+  expected_cols_path: "models/X_train_dropped.pkl" # This seems to hold the expected columns
+  model_name: "XGBoost_AML_Detector"
+  model_version: "1.0"
+  scored_by: "Nedson"
+  explanations_top_n: 7
+"""
+
+# ==============================================================================
+# FOLDER: src/
+# FILE: exceptions.py
+# ==============================================================================
+
+import sys
+
+class CustomException(Exception):
+    """
+    Custom exception class to provide detailed error messages.
+    """
+    def __init__(self, error_message, error_detail: sys):
+        super().__init__(error_message)
+        self.error_message = self._get_detailed_error_message(error_message, error_detail)
+
+    @staticmethod
+    def _get_detailed_error_message(error, error_detail: sys) -> str:
+        """
+        Formats a detailed error message including the file and line number.
+        """
+        _, _, exc_tb = error_detail.exc_info()
+        
+        if exc_tb:
+            file_name = exc_tb.tb_frame.f_code.co_filename
+            line_number = exc_tb.tb_lineno
+            return (f"Error occurred in script: [{file_name}] at line: [{line_number}] - "
+                    f"Error message: {str(error)}")
+        else:
+            return f"An error occurred: {str(error)}"
+
+    def __str__(self):
+        return self.error_message
+
+# ==============================================================================
+# FOLDER: src/
+# FILE: connectors.py
+# ==============================================================================
+
+import logging
+import pyodbc
+from azure.identity import DefaultAzureCredential
+from azure.storage.filedatalake import DataLakeServiceClient
+from src.exceptions import CustomException
+import sys
+
+logger = logging.getLogger(__name__)
+
+class DenodoConnector:
+    """Handles connection to the Denodo database."""
+    def __init__(self, driver_path: str):
+        self.connection_string = (
+            f"Driver={{{driver_path}}};"
+            "SERVER=denprd.nednet.co.za;"
+            "PORT=9999;"
+            "DATABASE=reservoir;"
+        )
+        self.connection = None
+
+    def __enter__(self):
+        try:
+            logger.info("Connecting to Denodo database.")
+            self.connection = pyodbc.connect(self.connection_string, autocommit=True)
+            logger.info("Successfully connected to Denodo.")
+            return self.connection
+        except pyodbc.Error as e:
+            raise CustomException(f"Denodo connection failed: {e}", sys)
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if self.connection:
+            self.connection.close()
+            logger.info("Denodo connection closed.")
+
+class ADLSConnector:
+    """Handles connection to Azure Data Lake Storage Gen2."""
+    def __init__(self, account_name: str):
+        self.account_name = account_name
+        self.dfs_url = f"https://{account_name}.dfs.core.windows.net"
+        self._service_client = None
+
+    @property
+    def service_client(self) -> DataLakeServiceClient:
+        """
+        Lazily initializes and returns the ADLS service client using
+        managed identity credentials.
+        """
+        if self._service_client is None:
+            try:
+                logger.info("Authenticating with ADLS using DefaultAzureCredential.")
+                credential = DefaultAzureCredential()
+                self._service_client = DataLakeServiceClient(
+                    account_url=self.dfs_url, credential=credential
+                )
+                logger.info("ADLS authentication successful.")
+            except Exception as e:
+                raise CustomException(f"ADLS authentication failed: {e}", sys)
+        return self._service_client
+
+# ==============================================================================
+# FOLDER: src/
+# FILE: config_manager.py
+# ==============================================================================
+
+import yaml
+from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Dict, List, Any
+
+# Using ruamel.yaml to handle f-strings if they ever exist in config
+from ruamel.yaml import YAML
+
+@dataclass(frozen=True)
+class Config:
+    artifacts_root: Path
+    data_source: Dict[str, Any]
+    adls: Dict[str, str]
+    prediction: Dict[str, Any]
+    columns: Dict[str, Any]
+    artifacts: Dict[str, Any]
+
+class ConfigurationManager:
+    def __init__(self, config_filepath="config/config.yaml"):
+        yaml = YAML(typ='safe')
+        with open(config_filepath, 'r') as f:
+            self.config = yaml.load(f)
+        
+        self.artifacts_root = Path(self.config['artifacts_root'])
+        self.artifacts_root.mkdir(parents=True, exist_ok=True)
+
+    def get_prediction_config(self) -> Config:
+        """Returns the full, validated configuration as a dataclass."""
+        return Config(
+            artifacts_root=self.artifacts_root,
+            data_source=self.config['data_source'],
+            adls=self.config['adls'],
+            prediction=self.config['prediction'],
+            columns=self.config['columns'],
+            artifacts=self.config['artifacts']
+        )
+        
+# ==============================================================================
+# FOLDER: src/utils/
+# FILE: common.py
+# ==============================================================================
+
+import pickle
+from pathlib import Path
+import logging
+from src.exceptions import CustomException
+import sys
+
+logger = logging.getLogger(__name__)
+
+def load_pickle(path: Path) -> any:
+    """
+    Loads a pickle file from the specified path.
+    """
+    try:
+        with open(path, "rb") as f:
+            obj = pickle.load(f)
+        logger.info(f"Successfully loaded pickle file from: {path}")
+        return obj
+    except FileNotFoundError:
+        raise CustomException(f"Pickle file not found at path: {path}", sys)
+    except Exception as e:
+        raise CustomException(f"Error loading pickle file from {path}: {e}", sys)
+
+def save_pickle(obj: any, path: Path):
+    """
+    Saves a Python object to a pickle file.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as f:
+            pickle.dump(obj, f)
+        logger.info(f"Successfully saved pickle file to: {path}")
+    except Exception as e:
+        raise CustomException(f"Error saving pickle file to {path}: {e}", sys)
+
+# ==============================================================================
+# FOLDER: src/writer/
+# FILE: data_writer.py
+# ==============================================================================
+
+import logging
+import pandas as pd
+from datetime import datetime
+from io import StringIO
+from src.connectors import ADLSConnector
+from src.config_manager import Config
+from src.exceptions import CustomException
+import sys
+
+logger = logging.getLogger(__name__)
+
+class DataWriter:
+    def __init__(self, config: Config):
+        self.config = config
+        self.adls_connector = ADLSConnector(account_name=config.adls['account_name'])
+
+    def write_dataframe_to_adls(self, df: pd.DataFrame, file_prefix: str):
+        """
+        Writes a pandas DataFrame to ADLS as a CSV file.
+        """
+        if df is None:
+            logger.warning(f"DataFrame for {file_prefix} is None. Skipping write.")
+            return
+
+        try:
+            file_system_client = self.adls_connector.service_client.get_file_system_client(
+                self.config.adls['file_system_name']
+            )
+            directory_client = file_system_client.get_directory_client(
+                self.config.adls['directory_name']
+            )
+            
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            file_name = f"{file_prefix}_{timestamp}.csv"
+            
+            logger.info(f"Writing {len(df)} rows to ADLS at: {file_name}")
+
+            output = StringIO()
+            df.to_csv(output, index=False)
+            data = output.getvalue().encode('utf-8')
+            output.close()
+
+            file_client = directory_client.get_file_client(file_name)
+            file_client.upload_data(data, overwrite=True, length=len(data))
+            
+            logger.info(f"Successfully wrote to {file_name} in ADLS.")
+
+        except Exception as e:
+            raise CustomException(f"Failed to write to ADLS: {e}", sys)
+
+    def write_to_sql(self, df: pd.DataFrame, table_name: str):
+        """
+        Placeholder for writing to a SQL table.
+        """
+        logger.info(f"Writing {len(df)} rows to SQL table: {table_name}.")
+        logger.warning("SQL writing is not fully implemented. Please configure a DB connection.")
+        pass
+
+# ==============================================================================
+# FOLDER: src/components/
+# FILE: data_ingestion.py
+# ==============================================================================
+
+import logging
+import pandas as pd
+from typing import Dict
+from src.connectors import DenodoConnector
+from src.config_manager import ConfigurationManager
+from src.exceptions import CustomException
+import sys
+
+logger = logging.getLogger(__name__)
+
+class DataIngestion:
+    def __init__(self):
+        config_manager = ConfigurationManager()
+        self.config = config_manager.get_prediction_config()
+        self.denodo_connector = DenodoConnector(
+            driver_path=self.config.data_source['denodo_driver_path']
+        )
+        self.queries = self._load_queries()
+
+    def _load_queries(self) -> Dict[str, str]:
+        """Loads SQL queries from the specified file."""
+        try:
+            with open(self.config.data_source['queries_path'], 'r') as f:
+                content = f.read()
+            
+            raw_queries = [q for q in content.split(';') if q.strip()]
+            queries = {f"query_{i+1}": query.strip() for i, query in enumerate(raw_queries)}
+            
+            logger.info(f"Loaded {len(queries)} queries.")
+            return queries
+        except FileNotFoundError:
+            raise CustomException(f"AML queries file not found at: {self.config.data_source['queries_path']}", sys)
+        except Exception as e:
+            raise CustomException(f"Failed to load queries: {e}", sys)
+
+    def pull_data(self) -> Dict[str, pd.DataFrame]:
+        """
+        Executes all loaded queries against Denodo.
+        """
+        dataframes = {}
+        try:
+            with self.denodo_connector as conn:
+                for name, query in self.queries.items():
+                    logger.info(f"Executing query: {name}")
+                    df = pd.read_sql(query, conn)
+                    dataframes[name] = df
+                    logger.info(f"Successfully fetched {len(df)} rows for {name}.")
+            return dataframes
+        except Exception as e:
+            raise CustomException(f"Failed during data pull from Denodo: {e}", sys)
+            
+# ==============================================================================
+# FOLDER: src/components/
+# FILE: data_transformation.py
+# ==============================================================================
+
+import pandas as pd
+from pathlib import Path
+from src.utils.common import load_pickle
+from src.config_manager import Config
+
+class DataTransformation:
+    def __init__(self, config: Config):
+        self.config = config
+        self.ohe = load_pickle(Path(config.artifacts['ohe_path']))
+        
+        # The expected columns are the columns of the pickled training data
+        train_df_template = load_pickle(Path(config.artifacts['expected_cols_path']))
+        self.expected_columns = train_df_template.columns
+        
+        self.columns_to_drop = load_pickle(Path(config.artifacts['cols_to_drop_path']))
+
+    def transform(self, df_dict: dict):
+        """Cleans, generates features, and prepares the final model-ready dataframe."""
+        # This is a placeholder for your feature generation and merging logic
+        final_df = self._assemble_features(df_dict) 
+
+        if final_df.empty:
+            return None, None
+
+        metadata = self._extract_metadata(final_df)
+        prepared_data = self._preprocess_for_inference(final_df)
+        
+        return prepared_data, metadata
+
+    def _assemble_features(self, df_dict: dict) -> pd.DataFrame:
+        # Placeholder for feature generation logic from original app.py
+        # You would integrate your AlertsFeatureGen, AccPartyFeatureGen, etc. classes here.
+        print("Assembling features... (implementation from original script needed)")
+        
+        # A simple merge based on the first query result, assuming it's the main 'alerts' table.
+        if not df_dict:
+            return pd.DataFrame()
+            
+        main_df = next(iter(df_dict.values()))
+        return main_df.drop_duplicates().reset_index(drop=True)
+
+    def _extract_metadata(self, df: pd.DataFrame) -> pd.DataFrame:
+        meta_cols = self.config.columns['metadata']
+        # Ensure all meta columns exist before trying to slice
+        existing_meta_cols = [col for col in meta_cols if col in df.columns]
+        metadata = df[existing_meta_cols].copy()
+        metadata.rename(columns=self.config.columns['metadata_rename_map'], inplace=True)
+        return metadata
+    
+    def _preprocess_for_inference(self, df: pd.DataFrame) -> pd.DataFrame:
+        df_processed = df.copy()
+        
+        # One-hot encode categorical columns
+        cat_cols = self.config.columns['categorical']
+        existing_cat_cols = [col for col in cat_cols if col in df_processed.columns]
+        
+        if existing_cat_cols:
+            encoded = self.ohe.transform(df_processed[existing_cat_cols]).toarray()
+            ohe_df = pd.DataFrame(encoded, columns=self.ohe.get_feature_names_out(), index=df_processed.index)
+            df_processed = df_processed.drop(columns=existing_cat_cols).join(ohe_df)
+        
+        # Align with expected columns from training
+        df_processed = df_processed.reindex(columns=self.expected_columns, fill_value=0)
+        
+        # Drop columns that were removed during training
+        cols_to_drop_existing = [col for col in self.columns_to_drop if col in df_processed.columns]
+        df_processed.drop(columns=cols_to_drop_existing, inplace=True)
+        
+        return df_processed
+
+# ==============================================================================
+# FOLDER: src/components/
+# FILE: model_predictor.py
+# ==============================================================================
+
+import pandas as pd
+import numpy as np
+import shap
+import uuid
+from pathlib import Path
+from datetime import datetime, timezone
+from src.utils.common import load_pickle
+from src.config_manager import Config
+
+class ModelPredictor:
+    def __init__(self, config: Config):
+        self.config = config
+        self.model = load_pickle(Path(config.artifacts['model_path']))
+
+    def predict(self, data: pd.DataFrame, metadata: pd.DataFrame):
+        # 1. Get Predictions
+        proba = self.model.predict_proba(data)[:, 1]
+        predictions = (proba >= self.config.prediction['threshold']).astype(int)
+
+        # 2. Build Predictions DataFrame
+        result_df = self._format_predictions(metadata, predictions, proba)
+
+        # 3. Get SHAP Explanations
+        explanations_df = self._generate_explanations(data, result_df)
+        
+        return result_df, explanations_df
+
+    def _format_predictions(self, metadata, predictions, proba):
+        result_df = metadata.copy()
+        result_df['predictions'] = pd.Series(predictions).map({1: 'True Positive', 0: 'False Positive'})
+        result_df['prediction_probability'] = proba
+        
+        conditions = [
+            result_df['prediction_probability'] < self.config.prediction['confidence_levels']['not_confident_upper'],
+            result_df['prediction_probability'] < self.config.prediction['confidence_levels']['moderately_confident_upper']
+        ]
+        labels = ['Not confident', 'Moderately confident']
+        result_df['confident_level'] = np.select(conditions, labels, default='Highly confident')
+
+        result_df["model_name"] = self.config.artifacts['model_name']
+        result_df["model_version"] = self.config.artifacts['model_version']
+        result_df["scoring_timestamp"] = datetime.now(timezone.utc).isoformat()
+        result_df["scored_by"] = self.config.artifacts['scored_by']
+        result_df["scoring_id"] = [str(uuid.uuid4()) for _ in range(len(result_df))]
+        
+        return result_df.reindex(columns=self.config.columns['prediction_output'])
+
+    def _generate_explanations(self, data: pd.DataFrame, result_df: pd.DataFrame):
+        explainer = shap.TreeExplainer(self.model)
+        shap_values = explainer.shap_values(data)
+        
+        shap_df = pd.DataFrame(shap_values, columns=data.columns, index=data.index)
+        
+        top_indices = shap_df.abs().apply(lambda x: x.nlargest(self.config.artifacts['explanations_top_n']).index.tolist(), axis=1)
+
+        expl_df = result_df[['party_key', 'alert_id', 'alert_date', 'model_name', 'model_version', 'scoring_timestamp']].copy()
+        expl_df['feature_name'] = top_indices
+        expl_df['contribution_score'] = [shap_df.loc[i, cols].tolist() for i, cols in top_indices.items()]
+        expl_df['feature_value'] = [data.loc[i, cols].tolist() for i, cols in top_indices.items()]
+
+        expl_df = expl_df.explode(['feature_name', 'contribution_score', 'feature_value'])
+        expl_df['explanation_method'] = "TreeSHAP"
+        expl_df["explanation_id"] = [str(uuid.uuid4()) for _ in range(len(expl_df))]
+        
+        return expl_df.reindex(columns=self.config.columns['explanation_output'])
+        
+# ==============================================================================
+# FOLDER: src/pipeline/
+# FILE: predict_pipeline.py
+# ==============================================================================
+
+import pandas as pd
+import logging
+from src.config_manager import ConfigurationManager
+from src.components.data_ingestion import DataIngestion
+from src.components.data_transformation import DataTransformation
+from src.components.model_predictor import ModelPredictor
+from src.writer.data_writer import DataWriter
+
+logger = logging.getLogger(__name__)
+
+class PredictionPipeline:
+    def __init__(self):
+        self.config_manager = ConfigurationManager()
+        self.config = self.config_manager.get_prediction_config()
+        self.data_writer = DataWriter(self.config)
+
+    def run(self):
+        """Orchestrates the end-to-end inference process."""
+        try:
+            # 1. Ingest Data
+            logger.info("Starting data ingestion.")
+            ingestion = DataIngestion()
+            df_dict = ingestion.pull_data()
+            logger.info("Data ingestion complete.")
+
+            # 2. Transform Data
+            logger.info("Starting data transformation.")
+            transformation = DataTransformation(self.config)
+            prepared_data, metadata = transformation.transform(df_dict)
+            logger.info("Data transformation complete.")
+
+            if prepared_data is None or prepared_data.empty:
+                logger.warning("No data available for prediction. Writing empty outputs.")
+                self._write_empty_outputs()
+                return
+
+            # 3. Make Predictions
+            logger.info("Starting model prediction.")
+            predictor = ModelPredictor(self.config)
+            predictions_df, explanations_df = predictor.predict(prepared_data, metadata)
+            logger.info("Model prediction complete.")
+
+            # 4. Write Results
+            logger.info("Writing results to SQL and ADLS.")
+            self.data_writer.write_to_sql(predictions_df, table_name='aml_predictions')
+            self.data_writer.write_to_sql(explanations_df, table_name='aml_model_explainer')
+            self.data_writer.write_dataframe_to_adls(predictions_df, "AML_PREDICTIONS")
+            self.data_writer.write_dataframe_to_adls(explanations_df, "AML_MODEL_EXPLAINER")
+            logger.info("Successfully wrote all outputs.")
+
+        except Exception as e:
+            logger.exception(f"Prediction pipeline failed: {e}")
+            raise e
+
+    def _write_empty_outputs(self):
+        """Writes empty files when there is no data to score."""
+        empty_preds = pd.DataFrame(columns=self.config.columns['prediction_output'])
+        empty_expl = pd.DataFrame(columns=self.config.columns['explanation_output'])
+        self.data_writer.write_dataframe_to_adls(empty_preds, "AML_PREDICTIONS")
+        self.data_writer.write_dataframe_to_adls(empty_expl, "AML_MODEL_EXPLAINER")
+
+# ==============================================================================
+# FOLDER: ./ (root)
+# FILE: main.py
+# ==============================================================================
+
+import logging
+
+# Configure logging
+logging.basicConfig(level=logging.INFO,
+                    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+from src.pipeline.predict_pipeline import PredictionPipeline
+
+if __name__ == "__main__":
+    logger = logging.getLogger(__name__)
+    try:
+        logger.info("="*20)
+        logger.info(">>>>> Starting Inference Run <<<<<")
+        
+        pipeline = PredictionPipeline()
+        pipeline.run()
+        
+        logger.info(">>>>> Inference Run Finished Successfully <<<<<")
+        logger.info("="*20)
+    except Exception as e:
+        logger.error("Inference run failed at the main execution level.")
+
+# ==============================================================================
+# FOLDER: ./ (root)
+# FILE: requirements.txt
+# ==============================================================================
+"""
+pandas
+numpy
+scikit-learn
+xgboost
+shap
+ruamel.yaml
+azure-identity
+azure-storage-file-datalake
+pyodbc
+"""
+# ==============================================================================
+# NOTE: Remember to create empty __init__.py files in the following directories
+# to make them recognizable as Python packages:
+#
+# - src/
+# - src/components/
+# - src/pipeline/
+# - src/utils/
+# - src/writer/
+# ==============================================================================

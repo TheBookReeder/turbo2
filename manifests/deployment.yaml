@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aa-aml-deployment
+  namespace: aa-aml
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aa-aml
+  template:
+    metadata:
+      labels:
+        app: aa-aml
+    spec:
+      containers:
+      - name: aa-aml-deployment-#{Build.BuildId}#
+        image: nsnprodnfoacr001.azurecr.io/aa-aml-deployment:#{Build.BuildId}#
+        imagePullPolicy: Always
+        volumeMounts:
+        - mountPath: "/mnt/data"
+          name: adls-storage
+      volumes:
+      - name: adls-storage
+        persistentVolumeClaim:
+          claimName: aa-aml-pvc-adls
+            

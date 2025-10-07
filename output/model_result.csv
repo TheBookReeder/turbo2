@@ -1,0 +1,13 @@
+,Model Name,Model Type,ML Model,Accuracy,Precision,Recall,F1-score,MCC
+0,XGboost,Tree,"XGBClassifier(base_score=None, booster=None, callbacks=None,
+              colsample_bylevel=None, colsample_bynode=None,
+              colsample_bytree=None, device=None, early_stopping_rounds=None,
+              enable_categorical=False, eval_metric='logloss',
+              feature_types=None, feature_weights=None, gamma=0.0,
+              grow_policy=None, importance_type=None,
+              interaction_constraints=None, learning_rate=0.25, max_bin=None,
+              max_cat_threshold=None, max_cat_to_onehot=None,
+              max_delta_step=None, max_depth=10, max_leaves=None,
+              min_child_weight=None, missing=nan, monotone_constraints=None,
+              multi_strategy=None, n_estimators=300, n_jobs=None,
+              num_parallel_tree=None, ...)",0.9537888487952508,0.8818615751789977,0.8813357185450209,0.8815985684461676,0.852890842191754

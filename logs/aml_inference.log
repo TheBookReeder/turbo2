@@ -1,0 +1,29 @@
+2025-10-01 15:20:13,268 - __main__ - INFO - Starting AML Inference Pipeline - Environment: development
+2025-10-01 15:20:22,272 - src.data.connectors.denodo - INFO - Attempting to connect to Denodo: 'my-db'...
+2025-10-01 15:20:23,737 - src.utils.monitoring - ERROR - Database connectivity check failed: java.sql.SQLException: Connection error: Check the host name and port number are correct, and that client and server belong to the same Denodo major version.
+my-server: nodename nor servname provided, or not known
+2025-10-01 15:20:23,737 - src.utils.monitoring - ERROR - ADLS connectivity check failed: cannot import name 'ADLSConnector' from 'src.data.connectors.adls' (/Users/timothy/Documents/Nedbank/DDI/repos/turbo-dollop/src/data/connectors/adls.py)
+2025-10-01 15:39:46,511 - __main__ - INFO - Starting AML Inference Pipeline - Environment: development
+2025-10-01 15:39:46,530 - src.data.connectors.denodo - INFO - Attempting to connect to Denodo: 'my-db'...
+2025-10-01 15:39:47,860 - src.utils.monitoring - ERROR - Database connectivity check failed: java.sql.SQLException: Connection error: Check the host name and port number are correct, and that client and server belong to the same Denodo major version.
+my-server: nodename nor servname provided, or not known
+2025-10-01 15:39:48,805 - azure.identity.aio._credentials.environment - INFO - No environment configuration found.
+2025-10-01 15:39:48,829 - azure.identity.aio._credentials.managed_identity - INFO - ManagedIdentityCredential will use IMDS
+2025-10-01 15:39:48,829 - src.utils.monitoring - ERROR - ADLS connectivity check failed: 'ADLSConnector' object has no attribute 'test_connection'
+2025-10-01 16:12:26,482 - __main__ - INFO - Starting AML Inference Pipeline - Environment: development
+2025-10-01 16:12:26,501 - src.data.connectors.denodo - INFO - Attempting to connect to Denodo: 'my-db'...
+2025-10-01 16:12:27,857 - src.utils.monitoring - ERROR - Database connectivity check failed: java.sql.SQLException: Connection error: Check the host name and port number are correct, and that client and server belong to the same Denodo major version.
+my-server: nodename nor servname provided, or not known
+2025-10-01 16:12:30,846 - azure.identity.aio._credentials.environment - INFO - No environment configuration found.
+2025-10-01 16:12:30,873 - azure.identity.aio._credentials.managed_identity - INFO - ManagedIdentityCredential will use IMDS
+2025-10-01 16:15:34,905 - src.utils.monitoring - INFO - Metrics server started on port 8000
+2025-10-01 16:18:44,035 - src.data.readers.query_manager - INFO - Successfully loaded 4 queries from inference_queries.sql
+2025-10-06 15:55:05,056 - __main__ - INFO - Starting AML Inference Pipeline - Environment: development
+2025-10-06 15:55:13,866 - src.data.connectors.denodo - INFO - Attempting to connect to Denodo: 'my-db'...
+2025-10-06 15:55:15,615 - src.utils.monitoring - ERROR - Database connectivity check failed: java.sql.SQLException: Connection error: Check the host name and port number are correct, and that client and server belong to the same Denodo major version.
+my-server: nodename nor servname provided, or not known
+2025-10-06 15:55:18,921 - azure.identity.aio._credentials.environment - INFO - No environment configuration found.
+2025-10-06 15:55:18,947 - azure.identity.aio._credentials.managed_identity - INFO - ManagedIdentityCredential will use IMDS
+2025-10-06 15:56:11,355 - src.utils.monitoring - INFO - Metrics server started on port 8000
+2025-10-06 15:56:23,943 - src.data.readers.query_manager - INFO - Successfully loaded 4 queries from inference_queries.sql
+2025-10-06 15:59:06,216 - src.data.readers.data_reader - INFO - DataReader initialised.

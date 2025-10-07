@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flask-api-deployment
+  namespace: devops
+spec:
+  selector:
+    matchLabels:
+      app: flask-api
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: flask-api
+    spec:
+      serviceAccountName: devops-sa
+      containers:
+        - name: flask-api
+          image: 'nsndevndsacr001.azurecr.io/keyvault-api:26-06-2023'
+          imagePullPolicy: Always
+          volumeMounts:
+            - name: secrets-store-inline
+              mountPath: "/mnt/secrets-store"
+              readOnly: true
+          env:
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nedson-secrets  
+                  key: azurekeyvolt
+      volumes:
+        - name: secrets-store-inline
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: azure-nginx-kvname
+---              
+apiVersion: v1
+kind: Service
+metadata:
+  name: flask-api-service
+  namespace: devops
+spec:
+  selector:
+    app: flask-api
+  ports:
+  - port: 5000
+    targetPort: 5000
+    protocol: TCP 
+  type: ClusterIP

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    scheduler.alpha.kubernetes.io/node-selector: pool=worker
+  labels:
+    namespace: aa-aml
+  name: aa-aml
+  

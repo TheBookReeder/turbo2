@@ -1,0 +1,16 @@
+# apiVersion: batch/v1
+# kind: CronJob
+# metadata:
+#   name: aa-aml-cronjob
+#   namespace: aa-aml
+# spec:
+#   schedule: "*/2 * * * *"
+#   jobTemplate:
+#     spec:
+#       template:
+#         spec:
+#           containers:
+#           - name: aa-aml-job-#{Build.BuildId}#
+#             image: nsnprodnfoacr001.azurecr.io/aa-aml-job:#{Build.BuildId}#
+#             imagePullPolicy: Always
+#           restartPolicy: OnFailure
